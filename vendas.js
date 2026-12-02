@@ -1,4 +1,4 @@
-/* FácilPro — Vendas e Fiados na Agenda. Usa db e save() existentes. */
+/* FácilPro 4.3 — Vendas, fiados e parcelas. Usa db e save() existentes. */
 (function () {
   'use strict';
   const $v = key => document.getElementById(key);
@@ -14,15 +14,33 @@
     !Number.isFinite(Number(i.preco)) || Number(i.preco) < 0
   );
   const totalCents = v => invalidItems(v) ? 0 : sum(v.itens.map(i => cents(i.preco) * Number(i.quantidade)));
-  const paidCents = v => sum((Array.isArray(v.pagamentos) ? v.pagamentos : []).map(p =>
-    Number.isFinite(Number(p.valor)) && Number(p.valor) >= 0 ? cents(p.valor) : 0));
+  const allPayments = v => [...(Array.isArray(v.pagamentos)?v.pagamentos:[]), ...(Array.isArray(v.parcelas)?v.parcelas.flatMap(p=>Array.isArray(p.pagamentos)?p.pagamentos:[]):[])];
+  const paidCents = v => sum(allPayments(v).map(p => Number.isFinite(Number(p.valor)) && Number(p.valor) >= 0 ? cents(p.valor) : 0));
   const late = v => window.FACILPRO_ATRASO.calc(v);
   const dueCents = v => late(v).outstanding;
   const safeId = s => String(s || '').replace(/[^a-zA-Z0-9_-]/g,'');
 
+  function splitCents(total,count){const base=Math.floor(total/count),extra=total%count;return Array.from({length:count},(_,i)=>base+(i<extra?1:0));}
+  function monthlyDate(first,offset){
+    const [year,month,day]=first.split('-').map(Number);
+    const target=new Date(year,month-1+offset,1),last=new Date(target.getFullYear(),target.getMonth()+1,0).getDate();
+    const d=Math.min(day,last);
+    return `${target.getFullYear()}-${String(target.getMonth()+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+  }
+  function renderInstallmentPreview(){
+    const box=$v('vParcelasPreview');if(!box)return;
+    const count=Number($v('vParcelas').value||1),total=sum(cart.map(i=>cents(i.preco)*i.quantidade));
+    const entryValue=Number($v('vEntrada').value||0),entry=Number.isFinite(entryValue)&&entryValue>0?cents(entryValue):0;
+    const balance=Math.max(0,total-entry);
+    if(!count||count===1){box.textContent=balance?'O saldo ficará em um único vencimento.':'Compra quitada na hora.';return;}
+    if(!balance){box.textContent='A entrada quita a compra. Não serão criadas parcelas.';return;}
+    const values=splitCents(balance,count);
+    box.innerHTML=`<b>Prévia sem juros de parcelamento:</b> ${count} parcelas sobre o saldo de ${asMoney(balance)} — ${values.map((v,i)=>`${i+1}ª ${asMoney(v)}`).join(' · ')}.`;
+  }
   function renderCart() {
     $v('vCarrinho').innerHTML = cart.map((i,index) => `<div class="fiado-cartrow"><span><b>${esc(i.nome)}</b><br><small>${i.quantidade} × ${money(i.preco)} = ${asMoney(cents(i.preco)*i.quantidade)}</small></span><button type="button" class="secondary danger" onclick="FACILPRO_VENDAS.remover(${index})">Remover</button></div>`).join('') || '<p class="muted">Adicione os produtos desta compra.</p>';
     $v('vTotal').textContent = 'Total da compra: ' + asMoney(sum(cart.map(i=>cents(i.preco)*i.quantidade)));
+    renderInstallmentPreview();
   }
   function currentProduct() {
     const found=db.servicos.find(s=>s.id===$v('vProduto').value);
@@ -40,35 +58,51 @@
   }
   function register(e) {
     e.preventDefault();
-    const cliente=$v('vCliente').value,entry=Number($v('vEntrada').value||0);
+    const cliente=$v('vCliente').value,entry=Number($v('vEntrada').value||0),count=Number($v('vParcelas').value||1);
     if(!db.clientes.some(c=>c.id===cliente))return alert('Selecione um cliente cadastrado.');
     if(!cart.length)return alert('Adicione pelo menos um produto.');
+    if(!Number.isInteger(count)||count<1||count>12)return alert('Escolha de 1 a 12 parcelas.');
     const amount=sum(cart.map(i=>cents(i.preco)*i.quantidade));
     if(!Number.isFinite(entry)||entry<0||cents(entry)>amount)return alert('O valor pago não pode ser negativo nem ultrapassar o total.');
-    const due=$v('vVencimento').value;
+    const entryCents=cents(entry),balance=amount-entryCents,due=$v('vVencimento').value;
     if(due && !/^\d{4}-\d{2}-\d{2}$/.test(due))return alert('Informe uma data de vencimento válida.');
-    if(db.configAtraso?.ativo && cents(entry)<amount && !due)return alert('Informe o vencimento para uma venda fiada com juros ativados.');
-    sales().push({id:id(),cliente,data:new Date().toISOString(),vencimento:due,itens:cart.map(i=>({...i})),pagamentos:entry>0?[{id:id(),valor:Math.round(entry*100)/100,data:new Date().toISOString()}]:[],jurosAtraso:{ativo:db.configAtraso?.ativo===true && cents(entry)<amount, taxa:Number(db.configAtraso?.taxa)||0}});
-    cart=[];$v('fVenda').reset();renderCart();save();msg('Compra salva e saldo atualizado');
+    if(balance>0 && count>1 && count>balance)return alert('O saldo é muito baixo para essa quantidade de parcelas. Reduza o número de parcelas.');
+    if(balance>0 && count>1 && !due)return alert('Informe a data do primeiro vencimento para gerar as parcelas.');
+    if(db.configAtraso?.ativo && balance>0 && !due)return alert('Informe o vencimento para uma venda fiada com juros por atraso ativados.');
+    const now=new Date().toISOString();
+    const venda={id:id(),cliente,data:now,vencimento:due,itens:cart.map(i=>({...i})),pagamentos:entryCents>0?[{id:id(),valor:entryCents/100,data:now}]:[],jurosAtraso:{ativo:db.configAtraso?.ativo===true && balance>0, taxa:Number(db.configAtraso?.taxa)||0}};
+    if(count>1 && balance>0){
+      const values=splitCents(balance,count);
+      venda.parcelamento={quantidade:count,semJuros:true};
+      venda.parcelas=values.map((value,index)=>({id:id(),numero:index+1,valorCentavos:value,vencimento:monthlyDate(due,index),pagamentos:[]}));
+    }
+    sales().push(venda);
+    cart=[];$v('fVenda').reset();renderCart();save();msg(count>1&&balance>0?'Compra parcelada salva e saldo atualizado':'Compra salva e saldo atualizado');
   }
-  function payment(key) {
+  function payment(key,partIndex) {
     const v=sales().find(x=>x.id===key);if(!v)return;
     if(invalidItems(v))return alert('Esta compra contém itens inválidos. Não registre pagamentos até corrigir os dados.');
-    const outstanding=dueCents(v);if(!outstanding)return alert('Essa compra já está quitada.');
-    const raw=prompt('Valor recebido (R$). Saldo desta compra: '+asMoney(outstanding));
+    const isInstallment=Array.isArray(v.parcelas)&&v.parcelas.length>0;
+    const parcel=isInstallment?v.parcelas[Number(partIndex)]:null;
+    if(isInstallment && (!parcel || !Number.isInteger(Number(partIndex))))return alert('Selecione uma parcela para registrar o pagamento.');
+    const state=isInstallment?window.FACILPRO_ATRASO.calcParcela(v,parcel):late(v);
+    const outstanding=state.outstanding;if(!outstanding)return alert('Essa parcela/compra já está quitada.');
+    const label=isInstallment?`Parcela ${parcel.numero} de ${v.parcelas.length}`:'compra';
+    const raw=prompt(`Valor recebido na ${label} (R$). Saldo: ${asMoney(outstanding)}`);
     if(raw===null)return;
     const value=Number(raw.trim().replace(/\s/g,'').replace(',','.'));
     if(!Number.isFinite(value)||value<=0||cents(value)>outstanding || cents(value)<1)return alert('Digite um pagamento positivo, de até '+asMoney(outstanding));
     if(!confirm('Confirmar recebimento de '+asMoney(cents(value))+'?'))return;
-    (v.pagamentos ||= []).push({id:id(),valor:Math.round(value*100)/100,data:new Date().toISOString()});
-    save();msg('Pagamento parcial registrado');
+    const target=isInstallment?(parcel.pagamentos ||= []):(v.pagamentos ||= []);
+    target.push({id:id(),valor:Math.round(value*100)/100,data:new Date().toISOString()});
+    save();msg(isInstallment?'Pagamento da parcela registrado':'Pagamento parcial registrado');
   }
   function deleteSale(key) {
     const list=sales();
     const v=list.find(x=>x.id===key);
     if(!v)return alert('Compra não encontrada. Atualize a página e tente novamente.');
     const person=db.clientes.find(c=>c.id===v.cliente);
-    const hasPayments=Array.isArray(v.pagamentos) && v.pagamentos.length>0;
+    const hasPayments=allPayments(v).length>0;
     const summary=invalidItems(v)?'Registro com itens inconsistentes':
       'Total '+asMoney(totalCents(v))+'; saldo '+asMoney(dueCents(v));
     if(!confirm('Excluir permanentemente a compra de '+(person?.nome||'cliente')+'?\n'+summary+
@@ -87,7 +121,7 @@
     const total=sum(valid.map(totalCents)),paid=sum(valid.map(paidCents)),due=sum(valid.map(dueCents));
     const canvas=$v('receiptCanvas');
     if(!canvas)return alert('Não foi possível localizar a área do comprovante. Atualize a página e tente novamente.');
-    canvas.width=900;canvas.height=Math.max(1120,430+valid.reduce((n,v)=>n+100+(v.itens||[]).length*42,0));
+    canvas.width=900;canvas.height=Math.max(1200,1100+valid.reduce((n,v)=>n+180+(v.itens||[]).length*42+(v.parcelas||[]).length*34,0));
     const ctx=canvas.getContext('2d');
     if(!ctx)return alert('Seu navegador não conseguiu preparar a imagem do comprovante.');
     ctx.fillStyle='#f1f5f9';ctx.fillRect(0,0,900,canvas.height);
@@ -101,11 +135,11 @@
     ctx.fillStyle='#14243b';ctx.font='bold 34px Arial';ctx.fillText(String(client.nome||'Cliente').slice(0,35),75,y+88);
     y+=165;
     for(const v of valid){
-      ctx.fillStyle='#fff';roundRect(ctx,45,y,810,95+(v.itens||[]).length*42,18);ctx.fill();
+      ctx.fillStyle='#fff';roundRect(ctx,45,y,810,180+(v.itens||[]).length*42+(v.parcelas||[]).length*34,18);ctx.fill();
       ctx.fillStyle='#2563eb';ctx.font='bold 24px Arial';ctx.fillText(new Date(v.data).toLocaleDateString('pt-BR')+(v.vencimento?' · Vencimento '+v.vencimento.split('-').reverse().join('/') :''),75,y+40);
       let iy=y+82;ctx.fillStyle='#334155';ctx.font='22px Arial';
       for(const item of v.itens||[]){ctx.fillText(`${item.quantidade} × ${String(item.nome).slice(0,34)}`,75,iy);ctx.textAlign='right';ctx.fillText(asMoney(cents(item.preco)*item.quantidade),820,iy);ctx.textAlign='left';iy+=42;}
-      ctx.fillStyle='#64748b';ctx.font='bold 21px Arial';ctx.fillText('Total '+asMoney(totalCents(v))+'  ·  Pago '+asMoney(paidCents(v)),75,iy+8);y=iy+55;
+      if(Array.isArray(v.parcelas)&&v.parcelas.length){ctx.fillStyle='#2563eb';ctx.font='bold 19px Arial';ctx.fillText(`${v.parcelas.length} parcelas sem juros de parcelamento:`,75,iy+4);iy+=31;for(const part of v.parcelas){const st=window.FACILPRO_ATRASO.calcParcela(v,part);ctx.fillStyle='#475569';ctx.font='18px Arial';ctx.fillText(`${part.numero}ª · ${asMoney(part.valorCentavos)} · vence ${part.vencimento.split('-').reverse().join('/')} · saldo ${asMoney(st.outstanding)}`,75,iy);iy+=30;}}ctx.fillStyle='#64748b';ctx.font='bold 21px Arial';ctx.fillText('Total '+asMoney(totalCents(v))+'  ·  Pago '+asMoney(paidCents(v)),75,iy+8);y=iy+55;
     }
     y+=10;ctx.fillStyle='#14243b';roundRect(ctx,45,y,810,235,22);ctx.fill();
     ctx.fillStyle='#cbd5e1';ctx.font='24px Arial';ctx.fillText('RESUMO FINANCEIRO',75,y+48);
@@ -113,7 +147,11 @@
     ctx.textAlign='left';ctx.fillText('Total pago',75,y+150);ctx.textAlign='right';ctx.fillStyle='#86efac';ctx.fillText(asMoney(paid),820,y+150);
     ctx.textAlign='left';ctx.fillStyle='#fff';ctx.font='bold 30px Arial';ctx.fillText('Saldo em aberto',75,y+205);ctx.textAlign='right';ctx.fillStyle='#fca5a5';ctx.fillText(asMoney(due),820,y+205);ctx.textAlign='left';
     y+=285;ctx.fillStyle='#64748b';ctx.font='22px Arial';ctx.textAlign='center';ctx.fillText('Obrigado pela preferência!',450,y);ctx.font='18px Arial';ctx.fillText('Comprovante gerado pelo FácilPro · '+new Date().toLocaleString('pt-BR'),450,y+35);ctx.textAlign='left';
-    const lines=valid.flatMap(v=>['',new Date(v.data).toLocaleDateString('pt-BR')+':',...(v.itens||[]).map(i=>`${i.quantidade}x ${i.nome} — ${asMoney(cents(i.preco)*i.quantidade)}`),`Total: ${asMoney(totalCents(v))} | Pago: ${asMoney(paidCents(v))}`]);
+    const lines=valid.flatMap(v=>{
+      const rows=['',new Date(v.data).toLocaleDateString('pt-BR')+':',...(v.itens||[]).map(i=>`${i.quantidade}x ${i.nome} — ${asMoney(cents(i.preco)*i.quantidade)}`)];
+      if(Array.isArray(v.parcelas)&&v.parcelas.length){rows.push('Parcelamento sem juros:');for(const p of v.parcelas){const st=window.FACILPRO_ATRASO.calcParcela(v,p);rows.push(`${p.numero}ª parcela: ${asMoney(p.valorCentavos)} · vence ${p.vencimento.split('-').reverse().join('/')} · saldo ${asMoney(st.outstanding)}`);}}
+      rows.push(`Total: ${asMoney(totalCents(v))} | Pago: ${asMoney(paidCents(v))}`);return rows;
+    });
     const message=`Comprovante FácilPro — ${client.nome}\n${lines.join('\n')}\n\nTotal comprado: ${asMoney(total)}\nTotal pago: ${asMoney(paid)}\nSaldo em aberto (incluindo juros aplicáveis): ${asMoney(due)}`;
     let phone=(client.fone||'').replace(/\D/g,'');if(phone.length===10||phone.length===11)phone='55'+phone;
     currentReceipt={message,phone:phone.length>=12?phone:''};
@@ -165,8 +203,10 @@
         const info=broken?null:late(v);
         const remaining=broken?0:dueCents(v),dueDate=v.vencimento ? v.vencimento.split('-').reverse().join('/') : 'Sem vencimento';
         const items=(v.itens||[]).map(i=>`${esc(i.nome||'Produto não identificado')} (${broken && (!Number.isSafeInteger(Number(i.quantidade)) || i.quantidade==null)?'quantidade inválida':esc(i.quantidade)} × ${money(i.preco)})`).join('<br>');
-        const details=broken?'<div class="fiado-line" style="color:#b91c1c"><b>Registro inconsistente: quantidade/preço inválido. Não contado no resumo.</b></div>':`<div class="fiado-line">Total: ${asMoney(totalCents(v))} · Pago: ${asMoney(paidCents(v))} · <strong>Saldo: ${asMoney(remaining)}</strong>${info.interest?`<br>Juros em aberto: ${asMoney(info.interest)} · ${info.daysLate} dia(s) de atraso · ${info.rate}% ao mês`:''}</div>`;
-        return `<div class="fiado-venda"><b>${esc(new Date(v.data).toLocaleDateString('pt-BR'))}</b> · ${broken?'Revisar dados':remaining?'Fiado / parcial':'Quitada'}<div class="fiado-line">${items}</div>${details}<div class="fiado-note">Vencimento: ${esc(dueDate)} · ${(v.pagamentos||[]).length} pagamento(s)</div>${!broken&&remaining?`<button type="button" class="secondary" onclick="FACILPRO_VENDAS.pagar('${safeId(v.id)}')">+ Registrar pagamento</button>`:''}<button type="button" class="secondary danger" onclick="FACILPRO_VENDAS.excluir('${safeId(v.id)}')">Excluir compra</button></div>`;
+        const details=broken?'<div class="fiado-line" style="color:#b91c1c"><b>Registro inconsistente: quantidade/preço inválido. Não contado no resumo.</b></div>':`<div class="fiado-line">Total: ${asMoney(totalCents(v))} · Pago: ${asMoney(paidCents(v))} · <strong>Saldo: ${asMoney(remaining)}</strong>${info.interest?`<br>Juros por atraso em aberto: ${asMoney(info.interest)} · ${info.daysLate} dia(s) de atraso · ${info.rate}% ao mês`:''}</div>`;
+        const installmentRows=Array.isArray(v.parcelas)?v.parcelas.map((part,index)=>{const st=window.FACILPRO_ATRASO.calcParcela(v,part),date=part.vencimento?part.vencimento.split('-').reverse().join('/'):'Sem vencimento',status=st.outstanding?(st.daysLate>0?'Atrasada':'Pendente'):'Paga';return `<div class="fiado-line" style="padding:6px 0;border-top:1px solid #e5eaf3"><b>${part.numero}ª/${v.parcelas.length} parcela · ${status}</b><br>Valor: ${asMoney(Number(part.valorCentavos)||0)} · Vencimento: ${esc(date)}<br>Pago: ${asMoney(st.paid)} · Saldo: <strong>${asMoney(st.outstanding)}</strong>${st.interest?` · Juros por atraso: ${asMoney(st.interest)}`:''}${st.outstanding?`<br><button type="button" class="secondary" onclick="FACILPRO_VENDAS.pagar('${safeId(v.id)}',${index})">+ Receber esta parcela</button>`:''}</div>`;}).join(''):'';
+        const payCount=allPayments(v).length;
+        return `<div class="fiado-venda"><b>${esc(new Date(v.data).toLocaleDateString('pt-BR'))}</b> · ${broken?'Revisar dados':remaining?'Fiado / parcial':'Quitada'}<div class="fiado-line">${items}</div>${details}${installmentRows?`<div class="fiado-note"><b>Parcelamento em ${v.parcelas.length} vezes sem juros de parcelamento</b></div>${installmentRows}`:`<div class="fiado-note">Vencimento: ${esc(dueDate)} · ${payCount} pagamento(s)</div>${!broken&&remaining?`<button type="button" class="secondary" onclick="FACILPRO_VENDAS.pagar('${safeId(v.id)}')">+ Registrar pagamento</button>`:''}` }<button type="button" class="secondary danger" onclick="FACILPRO_VENDAS.excluir('${safeId(v.id)}')">Excluir compra</button></div>`;
       }).join('')}</details></article>`;
     }).join('') || '<p class="muted">Nenhuma compra registrada para essa busca.</p>';
   }
@@ -188,6 +228,8 @@
   });
   $v('vProduto').addEventListener('change',currentProduct);
   $v('vAdicionar').addEventListener('click',addProduct);
+  $v('vParcelas').addEventListener('change',renderInstallmentPreview);
+  $v('vEntrada').addEventListener('input',renderInstallmentPreview);
   $v('vBusca').addEventListener('input',render);
   $v('fVenda').addEventListener('submit',register);
   window.FACILPRO_VENDAS={render,pagar:payment,excluir:deleteSale,compartilhar:receipt,fecharComprovante(){ const modal=$v('receiptModal');if(modal)modal.hidden=true; },baixarImagem:downloadReceipt,salvarPDF:printReceipt,whatsapp:sendReceipt,remover(index){cart.splice(index,1);renderCart();}};

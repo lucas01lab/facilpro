@@ -50,3 +50,16 @@ SEGURANÇA
 Na aba Agenda há uma nova área Vendas e fiados. Escolha cliente, adicione vários produtos e quantidades, registre entrada e vencimento e salve a compra. O resumo agrupa compras por cliente, mostra saldo e aceita pagamentos parciais. Há opção de enviar resumo pelo WhatsApp.
 O painel Início e o painel admin não foram alterados. O arquivo novo vendas.js deve ser enviado ao GitHub junto com index.html, cloud.js e sw.js.
 IMPORTANTE: faça um backup JSON antes da atualização. Teste a sincronização da nova coleção vendas entre dois dispositivos usando uma conta de teste antes de vender essa funcionalidade. A rotina Supabase facilpro_save deve aceitar o campo JSON vendas.
+
+=== ATUALIZAÇÃO 4.3: PAGAMENTOS PARCELADOS ===
+A tela Agenda > Vendas e fiados permite escolher de 1 a 12 parcelas. A entrada é descontada e o restante é dividido em parcelas mensais sem juros de parcelamento. Cada parcela tem vencimento e recebimentos próprios; os valores entram no resumo financeiro, no gráfico e nos comprovantes. Compras antigas permanecem compatíveis.
+
+ANTES DE PUBLICAR:
+1. Abra o FácilPro atual e exporte um backup JSON em Financeiro > Backup e segurança.
+2. Guarde o backup em um local seguro.
+3. Envie para a raiz do repositório GitHub os arquivos atualizados index.html, vendas.js, atraso.js e sw.js.
+4. Aguarde a publicação e atualize o app nos dispositivos com Ctrl+Shift+R.
+5. Teste uma compra pequena com 2 ou 3 parcelas usando uma conta de teste. Confira os vencimentos, registre o pagamento de uma parcela e confirme o resumo financeiro e a sincronização.
+
+OBSERVAÇÃO SOBRE JUROS:
+O parcelamento não acrescenta juros. A configuração preexistente de juros por atraso continua separada: se estiver ativa, pode incidir depois do vencimento de cada parcela.

@@ -1,0 +1,23 @@
+FÁCILPRO 4.3 — PAGAMENTOS PARCELADOS
+
+NOVA FUNÇÃO
+- Na tela Agenda > Vendas e fiados, agora é possível selecionar de 1 a 12 parcelas.
+- A entrada paga na hora é descontada primeiro; o saldo restante é dividido em parcelas.
+- A divisão é feita em centavos. Quando não for possível dividir igualmente, as primeiras parcelas recebem a diferença de centavos.
+- O primeiro vencimento informado gera os próximos vencimentos mensalmente, mantendo o dia quando possível e ajustando meses mais curtos (ex.: dia 31 passa para o último dia de fevereiro).
+- O parcelamento não acrescenta juros.
+- Cada parcela aparece separadamente no histórico, com vencimento, valor, valor pago, saldo e botão para receber aquela parcela.
+- Pagamentos por parcela entram nos indicadores financeiros e no gráfico de entradas.
+- Comprovantes incluem o calendário e o saldo de cada parcela.
+
+JUROS POR ATRASO
+- A taxa de juros por atraso já configurada continua separada dos juros de parcelamento.
+- Quando estiver ativada para novas vendas, ela é calculada por parcela somente após o vencimento correspondente.
+- Se estiver desativada, as parcelas permanecem sem juros.
+
+COMPATIBILIDADE E SEGURANÇA
+- Compras antigas continuam no formato anterior e não são convertidas nem alteradas.
+- A nova estrutura fica dentro do campo JSON vendas já sincronizado na nuvem; não exige alteração SQL no Supabase.
+- Faça backup JSON antes de publicar a atualização.
+- Atualize os arquivos index.html, vendas.js, atraso.js e sw.js na raiz do repositório GitHub.
+- Após publicar, atualize os dispositivos com Ctrl+Shift+R e teste com uma compra pequena de uma conta de teste antes de usar com clientes.
