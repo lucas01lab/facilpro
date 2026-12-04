@@ -1,0 +1,20 @@
+FácilPro 4.4 — Vistoria automotiva
+
+Novidade:
+- A opção "Vistoria do veículo" aparece nos atendimentos somente quando o tipo de negócio está configurado como "Serviços automotivos".
+- A vistoria é opcional.
+- Permite registrar placa, modelo, cor e observações sobre riscos/amassados.
+- Permite enviar fotos da chegada e da saída do veículo.
+- As imagens são enviadas ao bucket privado "vistoria-veiculos" do Supabase Storage.
+- O caminho das fotos usa o ID do usuário como primeira pasta, conforme as políticas RLS configuradas no Supabase.
+- Os metadados da vistoria ficam vinculados ao atendimento e sincronizam junto dos dados do FácilPro.
+- Fotos podem ser abertas por link temporário assinado.
+
+Importante:
+1. O bucket e as políticas precisam estar criados no Supabase. A configuração SQL foi executada pelo usuário e retornou "Success. No rows returned".
+2. Publique todos os arquivos desta pasta no repositório GitHub, substituindo os arquivos existentes. Não apague arquivos ou tabelas do Supabase.
+3. Depois de publicar, atualize o app com Ctrl+F5 no computador. No celular, feche e abra o app novamente; se necessário, atualize a página.
+4. Faça primeiro um teste com um atendimento fictício e fotos sem dados sensíveis.
+5. Exporte um backup do FácilPro antes de publicar qualquer atualização.
+
+A vistoria não cria automaticamente um laudo com assinatura do cliente nesta versão.
